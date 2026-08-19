@@ -92,7 +92,9 @@ App.page('group', {
           <td>${stateTag('risk_level', m.risk_level)}</td>
           <td>${m.joined_at}</td>
           <td>${m.status === 'active' ? UI.tag('參與中', 'ok') : UI.tag('已退出')}</td>
-          <td>${m.status === 'active' ? `<button class="btn tiny danger" data-drop="${m.id}">退出</button>` : ''}</td></tr>`), '尚無成員')}</div>
+          <td>${m.status === 'active' ? `<button class="btn tiny secondary" data-drop="${m.id}">退出</button>` : ''}
+            <button class="btn tiny secondary" data-em="${m.id}">備註</button>
+            <button class="btn tiny danger" data-dm="${m.id}">移除</button></td></tr>`), '尚無成員')}</div>
       <div class="card"><h3>場次</h3>
         ${UI.table(['場次', '日期', '時間', '諮商室', '主題', '出席', '狀態', ''], g.sessions.map(s => `<tr>
           <td>第 ${s.session_no} 次</td><td>${s.date}</td><td>${s.start_time}-${s.end_time}</td>
@@ -101,6 +103,7 @@ App.page('group', {
           <td>${UI.tag(TW.gs_status[s.status] || s.status, s.status === 'done' ? 'ok' : 'warn')}</td>
           <td><button class="btn tiny ${s.status === 'done' ? 'secondary' : ''}" data-s="${s.id}">
             ${s.status === 'done' ? '檢視紀錄' : '點名／紀錄'}</button>
+            <button class="btn tiny secondary" data-es="${s.id}">編輯</button>
             ${s.status !== 'done' ? `<button class="btn tiny danger" data-ds="${s.id}">刪除</button>` : ''}</td></tr>`), '尚未排定場次')}</div>`;
 
     el.querySelector('#edit').onclick = () => groupDialog(g, () => App.go('group/' + id));
@@ -132,6 +135,44 @@ App.page('group', {
         await PUT(`/group-members/${b.dataset.drop}`, { status: 'dropped' });
         App.go('group/' + id);
       };
+    });
+    el.querySelectorAll('[data-em]').forEach(b => {
+      const m = g.members.find(x => x.id === Number(b.dataset.em));
+      b.onclick = () => UI.modal({
+        title: `成員：${m.client_name}`,
+        body: `<div class="form-grid">
+          ${UI.select('status', '狀態', [['active', '參與中'], ['dropped', '已退出']], { value: m.status })}
+          ${UI.textarea('note', '備註', { value: m.note || '' })}</div>`,
+        onSubmit: async e => { await PUT(`/group-members/${m.id}`, UI.formData(e)); UI.toast('已儲存'); App.go('group/' + id); }
+      });
+    });
+    el.querySelectorAll('[data-dm]').forEach(b => {
+      b.onclick = async () => {
+        if (!await UI.confirm('移除此成員？已有出席紀錄者僅會標記為退出。')) return;
+        try {
+          const r = await DEL(`/group-members/${b.dataset.dm}`);
+          UI.toast(r.dropped ? '已有出席紀錄，改標記為退出' : '已移除');
+          App.go('group/' + id);
+        } catch (e) { UI.err(e); }
+      };
+    });
+    // 已完成的場次只開放修改主題，時間與出席已成事實
+    el.querySelectorAll('[data-es]').forEach(b => {
+      const s = g.sessions.find(x => x.id === Number(b.dataset.es));
+      const done = s.status === 'done';
+      b.onclick = () => UI.modal({
+        title: `編輯第 ${s.session_no} 次場次`,
+        body: `<div class="form-grid">
+          ${UI.inputList('topic', '主題', App.meta.group_topics || [], { value: s.topic, full: true })}
+          ${done ? '' : `${UI.input('session_no', '場次序號', { type: 'number', value: s.session_no })}
+            ${UI.input('date', '日期', { type: 'date', value: s.date })}
+            ${UI.input('start_time', '開始', { type: 'time', value: s.start_time })}
+            ${UI.input('end_time', '結束', { type: 'time', value: s.end_time })}
+            ${UI.select('room_id', '諮商室', App.roomOptions(), { value: s.room_id || '' })}
+            ${UI.select('status', '狀態', [['planned', '未進行'], ['cancelled', '已取消']], { value: s.status })}`}
+          </div>${done ? '<div style="font-size:12.5px;color:var(--muted);margin-top:8px">已完成的場次僅可修改主題。</div>' : ''}`,
+        onSubmit: async e => { await PUT(`/group-sessions/${s.id}`, UI.formData(e)); UI.toast('已儲存'); App.go('group/' + id); }
+      });
     });
     el.querySelectorAll('[data-ds]').forEach(b => {
       b.onclick = async () => {

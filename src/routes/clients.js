@@ -248,4 +248,45 @@ router.get('/clients/:id/summary', requireStaff('clients'), (req, res) => {
   });
 });
 
+// 新增同意書範本：key 為程式識別用，建立後不再變動（已簽署紀錄以 key 對應）
+router.post('/consent-templates', requireStaff('settings'), (req, res) => {
+  const { key = '', title = '', body = '', required = 1, allow_decline = 0, minor_only = 0, sort = 0 } = req.body || {};
+  const k = String(key).trim();
+  if (!/^[a-z0-9_]{2,32}$/.test(k)) return res.status(400).json({ error: '識別碼請用 2-32 字的小寫英數與底線' });
+  if (!String(title).trim()) return res.status(400).json({ error: '請填寫標題' });
+  if (db.prepare('SELECT 1 FROM consent_templates WHERE key = ?').get(k)) {
+    return res.status(400).json({ error: '此識別碼已存在' });
+  }
+  const info = db.prepare(`INSERT INTO consent_templates (key, title, body, required, allow_decline, minor_only, sort)
+    VALUES (?,?,?,?,?,?,?)`).run(k, title, body || '', required ? 1 : 0, allow_decline ? 1 : 0,
+    minor_only ? 1 : 0, Number(sort) || 0);
+  audit('staff', req.user.id, req.user.name, '新增同意書範本', k);
+  res.json({ id: info.lastInsertRowid });
+});
+
+// 刪除同意書範本：已有個案簽署過的範本不可刪，簽署紀錄需能回溯對應
+router.delete('/consent-templates/:id', requireStaff('settings'), (req, res) => {
+  const t = db.prepare('SELECT * FROM consent_templates WHERE id = ?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: '找不到此範本' });
+  const signed = db.prepare('SELECT COUNT(*) n FROM consents WHERE key = ?').get(t.key).n;
+  if (signed) return res.status(400).json({ error: `已有 ${signed} 筆簽署紀錄，不可刪除` });
+  db.prepare('DELETE FROM consent_templates WHERE id = ?').run(t.id);
+  audit('staff', req.user.id, req.user.name, '刪除同意書範本', t.key);
+  res.json({ ok: true });
+});
+
+// 刪除簽署紀錄：僅供更正當日簽錯的情形（例如簽署人填錯），逾期者留存不動
+router.delete('/consents/:id', requireStaff('consents'), (req, res) => {
+  const c = db.prepare('SELECT * FROM consents WHERE id = ?').get(req.params.id);
+  if (!c) return res.status(404).json({ error: '找不到此簽署紀錄' });
+  if (req.user.role !== 'admin') return res.status(403).json({ error: '僅管理者可刪除簽署紀錄' });
+  if (String(c.signed_at).slice(0, 10) !== today()) {
+    return res.status(400).json({ error: '僅可刪除當日簽署的紀錄，其餘請重新簽署新版本' });
+  }
+  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(c.client_id);
+  db.prepare('DELETE FROM consents WHERE id = ?').run(c.id);
+  audit('staff', req.user.id, req.user.name, '刪除同意書簽署紀錄', client ? client.code : String(c.client_id), { key: c.key });
+  res.json({ ok: true });
+});
+
 module.exports = router;

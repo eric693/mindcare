@@ -132,5 +132,20 @@ router.get('/risk-events/:id/report-form', requireStaff('risk'), (req, res) => {
   });
 });
 
+// 刪除危機事件：已完成法定通報者不可刪（通報是對外已發生的事實，僅能更正內容），
+// 已結案者亦不可刪，避免抹除追蹤軌跡；其餘僅建案者本人或管理者可刪。
+router.delete('/risk-events/:id', requireStaff('risk'), (req, res) => {
+  const r = db.prepare('SELECT * FROM risk_events WHERE id = ?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: '找不到此事件' });
+  if (r.reported) return res.status(400).json({ error: '已完成通報的事件不可刪除，如有錯誤請於內容中更正說明' });
+  if (r.status === 'closed') return res.status(400).json({ error: '已結案的事件不可刪除' });
+  if (req.user.role !== 'admin' && r.handler_id && r.handler_id !== req.user.id) {
+    return res.status(403).json({ error: '僅處理人本人或管理者可刪除' });
+  }
+  db.prepare('DELETE FROM risk_events WHERE id = ?').run(r.id);
+  audit('staff', req.user.id, req.user.name, '刪除危機事件', String(r.client_id), { id: r.id, type: r.type });
+  res.json({ ok: true });
+});
+
 module.exports = router;
 module.exports.withReportState = withReportState;

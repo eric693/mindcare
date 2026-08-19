@@ -405,4 +405,55 @@ router.get('/supervisions/hours', requireStaff('supervision'), (req, res) => {
   });
 });
 
+// 刪除晤談紀錄：比照病歷，已簽核定稿或送審中者不可刪，僅撰寫者本人或管理者可刪草稿。
+router.delete('/notes/:id', requireStaff('notes'), (req, res) => {
+  const n = db.prepare('SELECT * FROM session_notes WHERE id = ?').get(req.params.id);
+  if (!n) return res.status(404).json({ error: '找不到此紀錄' });
+  if (!canViewNote(req.user, n)) return res.status(403).json({ error: '無權限刪除此紀錄' });
+  if (n.locked) return res.status(400).json({ error: '已簽核定稿的紀錄不可刪除' });
+  if (n.review_status === 'pending') return res.status(400).json({ error: '已送出督導覆核，如需刪除請先請督導退回' });
+  if (n.counselor_id !== req.user.id && req.user.role !== 'admin') {
+    return res.status(403).json({ error: '僅撰寫者本人或管理者可刪除' });
+  }
+  db.prepare('DELETE FROM session_notes WHERE id = ?').run(n.id);
+  audit('staff', req.user.id, req.user.name, '刪除晤談紀錄', String(n.client_id), { note_id: n.id });
+  res.json({ ok: true });
+});
+
+// 刪除處遇計畫：已有進度或已結束的計畫改以狀態標記保留，僅未使用的計畫可刪。
+router.delete('/plans/:id', requireStaff('plans'), (req, res) => {
+  const p = db.prepare('SELECT * FROM treatment_plans WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '找不到此計畫' });
+  const c = db.prepare('SELECT * FROM clients WHERE id = ?').get(p.client_id);
+  if (!require('../auth').canViewClientNotes(req.user, c)) return res.status(403).json({ error: '無權限刪除此計畫' });
+  if (p.counselor_id !== req.user.id && req.user.role !== 'admin') {
+    return res.status(403).json({ error: '僅擬定者本人或管理者可刪除' });
+  }
+  if (p.status !== 'active') return res.status(400).json({ error: '已完成或已結束的計畫不可刪除，請保留紀錄' });
+  const done = db.prepare('SELECT COUNT(*) n FROM plan_goals WHERE plan_id = ? AND progress > 0').get(p.id).n;
+  if (done) return res.status(400).json({ error: '已有目標進度紀錄，請改以「結束」狀態保留' });
+  db.prepare('DELETE FROM treatment_plans WHERE id = ?').run(p.id);
+  audit('staff', req.user.id, req.user.name, '刪除處遇計畫', c ? c.code : String(p.client_id), { plan_id: p.id });
+  res.json({ ok: true });
+});
+
+// 修改督導紀錄：本人或管理者可改，時數會影響督導時數統計故一併寫入稽核
+router.put('/supervisions/:id', requireStaff('supervision'), (req, res) => {
+  const s = db.prepare('SELECT * FROM supervisions WHERE id = ?').get(req.params.id);
+  if (!s) return res.status(404).json({ error: '找不到此紀錄' });
+  if (req.user.role !== 'admin' && s.counselor_id !== req.user.id) {
+    return res.status(403).json({ error: '僅能修改自己的督導紀錄' });
+  }
+  const b = req.body || {};
+  db.prepare(`UPDATE supervisions SET supervisor_id = ?, supervisor_name = ?, date = ?, hours = ?,
+    type = ?, client_id = ?, content = ?, suggestion = ? WHERE id = ?`).run(
+    b.supervisor_id === undefined ? s.supervisor_id : (Number(b.supervisor_id) || null),
+    b.supervisor_name ?? s.supervisor_name, b.date || s.date, Number(b.hours) || s.hours,
+    b.type || s.type,
+    b.client_id === undefined ? s.client_id : (Number(b.client_id) || null),
+    b.content ?? s.content, b.suggestion ?? s.suggestion, s.id);
+  audit('staff', req.user.id, req.user.name, '修改督導紀錄', String(s.id), { hours: Number(b.hours) || s.hours });
+  res.json({ ok: true });
+});
+
 module.exports = router;

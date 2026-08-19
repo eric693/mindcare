@@ -244,7 +244,8 @@ App.page('schedule', {
         return `<tr><td>${UI.esc(u ? u.name : v.counselor_id)}</td>
           <td>週${['日', '一', '二', '三', '四', '五', '六'][v.weekday]}</td>
           <td>${v.start_time} - ${v.end_time}</td>
-          <td><button class="btn tiny danger" data-av="${v.id}">刪除</button></td></tr>`;
+          <td><button class="btn tiny secondary" data-ave="${v.id}">編輯</button>
+            <button class="btn tiny danger" data-av="${v.id}">刪除</button></td></tr>`;
       });
       av.innerHTML = `${UI.table(['心理師', '星期', '時段', ''], rows, '尚未設定可預約時段')}
         <button class="btn small" id="add-av" style="margin-top:10px">新增時段</button>`;
@@ -257,6 +258,18 @@ App.page('schedule', {
           ${UI.input('end_time', '結束', { type: 'time', value: '18:00' })}
         </div>`,
         onSubmit: async e => { await POST('/availability', UI.formData(e)); App.go('schedule/' + start); }
+      });
+      av.querySelectorAll('[data-ave]').forEach(b => {
+        const v = data.availability.find(x => x.id === Number(b.dataset.ave));
+        b.onclick = () => UI.modal({
+          title: '編輯可預約時段',
+          body: `<div class="form-grid">
+            ${UI.select('weekday', '星期', [[1, '週一'], [2, '週二'], [3, '週三'], [4, '週四'], [5, '週五'], [6, '週六'], [0, '週日']], { value: v.weekday })}
+            ${UI.input('start_time', '開始', { type: 'time', value: v.start_time })}
+            ${UI.input('end_time', '結束', { type: 'time', value: v.end_time })}
+          </div>`,
+          onSubmit: async e2 => { await PUT(`/availability/${v.id}`, UI.formData(e2)); UI.toast('已儲存'); App.go('schedule/' + start); }
+        });
       });
       av.querySelectorAll('[data-av]').forEach(b => {
         b.onclick = async () => {

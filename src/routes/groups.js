@@ -204,4 +204,46 @@ router.delete('/group-sessions/:id', requireStaff('groups'), (req, res) => {
   res.json({ ok: true });
 });
 
+// 移除團體成員：已有出席紀錄者不實刪（場次人數與收費依據），改標記為退出
+router.delete('/group-members/:id', requireStaff('groups'), (req, res) => {
+  const m = db.prepare('SELECT * FROM group_members WHERE id = ?').get(req.params.id);
+  if (!m) return res.status(404).json({ error: '找不到此成員' });
+  const attended = db.prepare(`SELECT COUNT(*) n FROM group_attendance a
+    JOIN group_sessions s ON s.id = a.session_id
+    WHERE s.group_id = ? AND a.client_id = ?`).get(m.group_id, m.client_id).n;
+  if (attended) {
+    if (m.status === 'dropped') return res.status(400).json({ error: '此成員已有出席紀錄，不可刪除' });
+    db.prepare("UPDATE group_members SET status = 'dropped' WHERE id = ?").run(m.id);
+    return res.json({ ok: true, dropped: true });
+  }
+  db.prepare('DELETE FROM group_members WHERE id = ?').run(m.id);
+  res.json({ ok: true });
+});
+
+// 修改場次：已完成的場次僅可改主題與歷程紀錄（改時間會與出席紀錄對不上）
+router.put('/group-sessions/:id', requireStaff('groups'), (req, res) => {
+  const s = db.prepare('SELECT * FROM group_sessions WHERE id = ?').get(req.params.id);
+  if (!s) return res.status(404).json({ error: '找不到此場次' });
+  const b = req.body || {};
+  if (s.status === 'done') {
+    db.prepare('UPDATE group_sessions SET topic = ? WHERE id = ?').run(b.topic ?? s.topic, s.id);
+    return res.json({ ok: true, partial: true });
+  }
+  const date = b.date || s.date, start = b.start_time || s.start_time, end = b.end_time || s.end_time;
+  if (end <= start) return res.status(400).json({ error: '結束時間需晚於開始時間' });
+  const roomId = b.room_id === undefined ? s.room_id : (Number(b.room_id) || null);
+  if (roomId) {
+    const hit = db.prepare(`SELECT 1 FROM appointments WHERE room_id = ? AND date = ?
+        AND status IN ('booked','arrived') AND start_time < ? AND end_time > ?`).get(roomId, date, end, start)
+      || db.prepare(`SELECT 1 FROM group_sessions WHERE room_id = ? AND date = ? AND id != ?
+        AND status != 'cancelled' AND start_time < ? AND end_time > ?`).get(roomId, date, s.id, end, start);
+    if (hit) return res.status(400).json({ error: '該時段諮商室已被使用' });
+  }
+  db.prepare(`UPDATE group_sessions SET session_no = ?, date = ?, start_time = ?, end_time = ?,
+    room_id = ?, topic = ?, status = ? WHERE id = ?`).run(
+    Number(b.session_no) || s.session_no, date, start, end, roomId,
+    b.topic ?? s.topic, b.status || s.status, s.id);
+  res.json({ ok: true });
+});
+
 module.exports = router;

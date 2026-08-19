@@ -391,9 +391,16 @@ App.page('client', {
             <td>${n.locked ? UI.tag(n.review_status === 'approved' ? '已覆核定稿' : '已簽核', 'ok')
     : n.review_status === 'pending' ? UI.tag('待督導覆核', 'warn')
       : n.review_status === 'returned' ? UI.tag('退回補正', 'danger') : UI.tag('草稿', 'warn')}</td>
-            <td><button class="btn tiny secondary" data-n="${n.id}">${n.locked ? '檢視' : n.review_status === 'pending' ? '覆核／檢視' : '編輯'}</button></td></tr>`), '尚無晤談紀錄')}</div>`;
+            <td><button class="btn tiny secondary" data-n="${n.id}">${n.locked ? '檢視' : n.review_status === 'pending' ? '覆核／檢視' : '編輯'}</button>
+              ${!n.locked && n.review_status !== 'pending' ? `<button class="btn tiny danger" data-nd="${n.id}">刪除</button>` : ''}</td></tr>`), '尚無晤談紀錄')}</div>`;
         body.querySelectorAll('[data-n]').forEach(b => {
           b.onclick = () => noteDialog({ id: Number(b.dataset.n), client_id: c.id }, () => tabsRefresh('notes'));
+        });
+        body.querySelectorAll('[data-nd]').forEach(b => {
+          b.onclick = async () => {
+            if (!await UI.confirm('刪除此晤談紀錄草稿？已簽核定稿的紀錄不可刪除。')) return;
+            try { await DEL(`/notes/${b.dataset.nd}`); UI.toast('已刪除'); tabsRefresh('notes'); } catch (e) { UI.err(e); }
+          };
         });
       }
 
@@ -429,12 +436,19 @@ App.page('client', {
               <div style="background:#eef2f5;border-radius:6px;height:9px;margin-top:4px">
                 <div style="width:${Math.min(100, g.progress)}%;background:var(--primary);height:9px;border-radius:6px"></div></div>
               <div style="font-size:12px;color:var(--muted)">進度 ${g.progress}%</div></div>`).join('')}
-            <button class="btn tiny secondary" data-p="${p.id}" style="margin-top:8px">編輯</button></div>`).join('')
+            <button class="btn tiny secondary" data-p="${p.id}" style="margin-top:8px">編輯</button>
+            ${p.status === 'active' ? `<button class="btn tiny danger" data-pd="${p.id}" style="margin-top:8px">刪除</button>` : ''}</div>`).join('')
       : '<div class="empty">尚未建立處遇計畫</div>'}
           ${trendCards}`;
         body.querySelector('#np').onclick = () => planDialog(c.id, null, () => tabsRefresh('plans'));
         body.querySelectorAll('[data-p]').forEach(b => {
           b.onclick = () => planDialog(c.id, plans.find(p => p.id === Number(b.dataset.p)), () => tabsRefresh('plans'));
+        });
+        body.querySelectorAll('[data-pd]').forEach(b => {
+          b.onclick = async () => {
+            if (!await UI.confirm('刪除此處遇計畫？已有目標進度者請改以狀態結束保留。')) return;
+            try { await DEL(`/plans/${b.dataset.pd}`); UI.toast('已刪除'); tabsRefresh('plans'); } catch (e) { UI.err(e); }
+          };
         });
       }
 
@@ -583,26 +597,42 @@ App.page('client', {
               <td>${s ? (s.agreed ? UI.tag('已同意', 'ok') : UI.tag('不同意', 'warn')) : UI.tag('未簽署', 'danger')}</td>
               <td>${s ? UI.esc(s.signer_name) + '（' + (TW.signer_role[s.signer_role] || '') + '）' : '-'}</td>
               <td>${s ? UI.esc(s.signed_at) : '-'}</td>
-              <td><button class="btn tiny" data-c="${t.key}" data-minor="${t.minor_only}">${s ? '重新簽署' : '簽署'}</button></td></tr>`;
+              <td><button class="btn tiny" data-c="${t.key}" data-minor="${t.minor_only}">${s ? '重新簽署' : '簽署'}</button>
+                ${s && App.me.role === 'admin' && String(s.signed_at).slice(0, 10) === UI.today()
+    ? `<button class="btn tiny danger" data-cd="${s.id}">刪除</button>` : ''}</td></tr>`;
           }))}
           <div style="font-size:12.5px;color:var(--muted);margin-top:8px">標示 * 為必要同意書；範本內容修改後版本會遞增，需重新簽署。</div></div>`;
         body.querySelectorAll('[data-c]').forEach(b => {
           b.onclick = () => consentDialog(c.id, b.dataset.c, b.dataset.minor === '1', () => App.go('client/' + id));
         });
+        // 僅供更正當日簽錯的情形；逾期者請重新簽署新版本
+        body.querySelectorAll('[data-cd]').forEach(b => {
+          b.onclick = async () => {
+            if (!await UI.confirm('刪除此簽署紀錄？僅供更正當日簽錯的情形。')) return;
+            try { await DEL(`/consents/${b.dataset.cd}`); UI.toast('已刪除'); App.go('client/' + id); } catch (e) { UI.err(e); }
+          };
+        });
       }
 
       if (key === 'billing') {
         body.innerHTML = `<div class="card"><h3>方案</h3>
-            ${UI.table(['方案', '總次數', '已用', '剩餘', '金額', '到期', '狀態'], c.packages.map(p => `<tr>
+            ${UI.table(['方案', '總次數', '已用', '剩餘', '金額', '到期', '狀態', ''], c.packages.map(p => `<tr>
               <td>${UI.esc(p.name)}</td><td>${p.sessions_total}</td><td>${p.sessions_used}</td>
               <td><strong>${p.sessions_total - p.sessions_used}</strong></td><td>${UI.fmtMoney(p.amount)}</td>
-              <td>${p.expire_date || '-'}</td><td>${UI.tag(TW.pkg_status[p.status] || p.status, p.status === 'active' ? 'ok' : '')}</td></tr>`), '無方案')}
+              <td>${p.expire_date || '-'}</td><td>${UI.tag(TW.pkg_status[p.status] || p.status, p.status === 'active' ? 'ok' : '')}</td>
+              <td>${p.sessions_used === 0 && App.can('billing') ? `<button class="btn tiny danger" data-pkd="${p.id}">刪除</button>` : ''}</td></tr>`), '無方案')}
           </div>
           <div class="card"><h3>收費紀錄</h3>
             ${UI.table(['日期', '項目', '金額', '付款人別', '狀態', '收據號'], c.invoices.map(i => `<tr>
               <td>${i.date}</td><td>${UI.esc(i.item)}</td><td>${UI.fmtMoney(i.amount)}</td>
               <td>${UI.esc(i.payer)}</td><td>${stateTag('inv_status', i.status)}</td>
               <td>${UI.esc(i.receipt_no || '-')}</td></tr>`), '無收費紀錄')}</div>`;
+        body.querySelectorAll('[data-pkd]').forEach(b => {
+          b.onclick = async () => {
+            if (!await UI.confirm('刪除此方案？已扣次者請改用退費處理。')) return;
+            try { await DEL(`/packages/${b.dataset.pkd}`); UI.toast('已刪除'); tabsRefresh('billing'); } catch (e) { UI.err(e); }
+          };
+        });
       }
 
       if (key === 'summary') {

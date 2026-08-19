@@ -619,6 +619,48 @@ router.get('/notifications', requireStaff('schedule'), (req, res) => {
     ORDER BY n.id DESC LIMIT 300`).all(...args));
 });
 
+// 刪除諮商室：排過預約或團體場次者不實刪（歷史紀錄要看得到地點），改為停用
+router.delete('/rooms/:id', requireStaff('settings'), (req, res) => {
+  const r = db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: '找不到此諮商室' });
+  const used = db.prepare('SELECT COUNT(*) n FROM appointments WHERE room_id = ?').get(r.id).n
+    + db.prepare('SELECT COUNT(*) n FROM group_sessions WHERE room_id = ?').get(r.id).n;
+  if (used) {
+    if (!r.active) return res.status(400).json({ error: '此諮商室已停用；因有使用紀錄，不可刪除' });
+    db.prepare('UPDATE rooms SET active = 0 WHERE id = ?').run(r.id);
+    return res.json({ ok: true, disabled: true });
+  }
+  db.prepare('DELETE FROM rooms WHERE id = ?').run(r.id);
+  res.json({ ok: true });
+});
+
+// 修改可預約時段：與同一天其他時段重疊時合併，維持與新增相同的規則
+router.put('/availability/:id', requireStaff('schedule'), (req, res) => {
+  const a = db.prepare('SELECT * FROM availability WHERE id = ?').get(req.params.id);
+  if (!a) return res.status(404).json({ error: '找不到此時段' });
+  if (req.user.role !== 'admin' && a.counselor_id !== req.user.id) {
+    return res.status(403).json({ error: '僅能修改自己的可預約時段' });
+  }
+  const b = req.body || {};
+  const wd = b.weekday === undefined ? a.weekday : Number(b.weekday);
+  const start = b.start_time || a.start_time;
+  const end = b.end_time || a.end_time;
+  if (end <= start) return res.status(400).json({ error: '結束時間需晚於開始時間' });
+  const rest = db.prepare('SELECT * FROM availability WHERE counselor_id = ? AND weekday = ? AND id != ?')
+    .all(a.counselor_id, wd, a.id);
+  const merged = mergeRanges([...rest, { weekday: wd, start_time: start, end_time: end, note: b.note ?? a.note }]);
+  db.transaction(() => {
+    db.prepare('DELETE FROM availability WHERE counselor_id = ? AND weekday = ?').run(a.counselor_id, wd);
+    for (const m of merged) {
+      db.prepare('INSERT INTO availability (counselor_id, weekday, start_time, end_time, note) VALUES (?,?,?,?,?)')
+        .run(a.counselor_id, m.weekday, m.start_time, m.end_time, m.note || '');
+    }
+    // 星期有變動時，原本那天的紀錄要一併移除
+    if (wd !== a.weekday) db.prepare('DELETE FROM availability WHERE id = ?').run(a.id);
+  })();
+  res.json({ ok: true });
+});
+
 module.exports = router;
 module.exports.freeSlots = freeSlots;
 module.exports.endTime = endTime;

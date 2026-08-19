@@ -92,4 +92,31 @@ router.delete('/assessment-tasks/:id', requireStaff('assessments'), (req, res) =
   res.json({ ok: true });
 });
 
+// 修改施測紀錄：作答與分數屬施測當下的事實不可改，僅開放日期與備註更正
+router.put('/assessments/:id', requireStaff('assessments'), (req, res) => {
+  const a = db.prepare('SELECT * FROM assessments WHERE id = ?').get(req.params.id);
+  if (!a) return res.status(404).json({ error: '找不到此紀錄' });
+  if (a.filled_by === 'client' && req.user.role !== 'admin') {
+    return res.status(403).json({ error: '個案自填的結果僅管理者可更正' });
+  }
+  const b = req.body || {};
+  db.prepare('UPDATE assessments SET date = ?, note = ? WHERE id = ?')
+    .run(b.date || a.date, b.note ?? a.note, a.id);
+  audit('staff', req.user.id, req.user.name, '修改施測紀錄', String(a.client_id), { id: a.id, scale: a.scale });
+  res.json({ ok: true });
+});
+
+// 修改量表指派：已填寫完成者不可改，未完成者可換量表或改到期日
+router.put('/assessment-tasks/:id', requireStaff('assessments'), (req, res) => {
+  const t = db.prepare('SELECT * FROM assessment_tasks WHERE id = ?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: '找不到此指派' });
+  if (t.done_id) return res.status(400).json({ error: '個案已填寫完成，不可修改' });
+  const b = req.body || {};
+  const scale = b.scale === undefined ? t.scale : String(b.scale);
+  if (!SCALE_KEYS.includes(scale)) return res.status(400).json({ error: '量表不存在' });
+  db.prepare('UPDATE assessment_tasks SET scale = ?, due_date = ? WHERE id = ?')
+    .run(scale, b.due_date === undefined ? t.due_date : String(b.due_date || ''), t.id);
+  res.json({ ok: true });
+});
+
 module.exports = router;

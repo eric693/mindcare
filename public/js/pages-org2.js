@@ -55,7 +55,8 @@ App.page('partners', {
           <td>${p.used_sessions}${p.quota_sessions ? ' / ' + p.quota_sessions : ''}
             ${p.remaining !== null && p.remaining <= 5 ? UI.tag('額度將用罄', 'danger') : ''}</td>
           <td><button class="btn tiny secondary" data-e="${p.id}">編輯</button>
-            <button class="btn tiny" data-v="${p.id}">明細</button></td></tr>`), '尚無合作單位')}</div>
+            <button class="btn tiny" data-v="${p.id}">明細</button>
+            <button class="btn tiny danger" data-pd="${p.id}">停用</button></td></tr>`), '尚無合作單位')}</div>
       <div class="card"><h3>請款單</h3>
         ${UI.table(['月份', '單位', '次數', '金額', '狀態', '發票／收據號', ''], settlements.map(s => `<tr>
           <td>${s.month}</td><td>${UI.esc(s.partner_name)}</td><td>${s.sessions}</td>
@@ -67,6 +68,16 @@ App.page('partners', {
             ${s.status !== 'paid' ? `<button class="btn tiny danger" data-d="${s.id}">刪除</button>` : ''}</td></tr>`), '尚無請款單')}</div>`;
 
     el.querySelector('#add').onclick = () => partnerDialog(null, () => App.go('partners'));
+    el.querySelectorAll('[data-pd]').forEach(b => {
+      b.onclick = async () => {
+        if (!await UI.confirm('停用此合作單位？有個案或請款紀錄者會保留資料僅停用。')) return;
+        try {
+          const r = await DEL(`/partners/${b.dataset.pd}`);
+          UI.toast(r.disabled ? '已停用' : '已刪除');
+          App.go('partners');
+        } catch (e) { UI.err(e); }
+      };
+    });
     el.querySelectorAll('[data-e]').forEach(b => {
       b.onclick = () => partnerDialog(partners.find(p => p.id === Number(b.dataset.e)), () => App.go('partners'));
     });

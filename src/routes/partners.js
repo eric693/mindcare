@@ -155,4 +155,22 @@ router.delete('/settlements/:id', requireStaff('partners'), (req, res) => {
   res.json({ ok: true });
 });
 
+// 停用合作單位：已有個案或請款紀錄者改為停用（歷史請款需保留單位資料），
+// 完全未使用的誤建資料才真的刪除。
+router.delete('/partners/:id', requireStaff('partners'), (req, res) => {
+  const p = db.prepare('SELECT * FROM partners WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '找不到此單位' });
+  const clients = db.prepare('SELECT COUNT(*) n FROM clients WHERE partner_id = ?').get(p.id).n;
+  const settlements = db.prepare('SELECT COUNT(*) n FROM settlements WHERE partner_id = ?').get(p.id).n;
+  if (clients || settlements) {
+    if (!p.active) return res.status(400).json({ error: '此單位已停用；因有個案或請款紀錄，不可刪除' });
+    db.prepare('UPDATE partners SET active = 0 WHERE id = ?').run(p.id);
+    audit('staff', req.user.id, req.user.name, '停用合作單位', p.name, { clients, settlements });
+    return res.json({ ok: true, disabled: true });
+  }
+  db.prepare('DELETE FROM partners WHERE id = ?').run(p.id);
+  audit('staff', req.user.id, req.user.name, '刪除合作單位', p.name);
+  res.json({ ok: true });
+});
+
 module.exports = router;

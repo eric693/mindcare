@@ -70,7 +70,8 @@ App.page('assessments', {
           <td><a href="#client/${t.client_id}">${UI.esc(t.client_name)}（${t.client_code}）</a></td>
           <td>${UI.esc(SCALE_NAMES[t.scale] || t.scale)}</td>
           <td>${t.due_date || '-'}</td><td>${UI.esc(t.assigner_name || '')}</td>
-          <td><button class="btn tiny danger" data-del="${t.id}">取消</button></td></tr>`))}</div>` : ''}
+          <td><button class="btn tiny secondary" data-te="${t.id}">編輯</button>
+            <button class="btn tiny danger" data-del="${t.id}">取消</button></td></tr>`))}</div>` : ''}
       <div class="card"><h3>最近測驗結果</h3>
         ${UI.table(['日期', '個案', '量表', '總分', '判讀', '填寫者'], rows.map(r => `<tr>
           <td>${r.date}</td><td><a href="#client/${r.client_id}">${UI.esc(r.client_name)}</a></td>
@@ -78,6 +79,16 @@ App.page('assessments', {
           <td>${r.alert ? UI.tag(r.severity, 'danger') : UI.esc(r.severity)}</td>
           <td>${r.filled_by === 'client' ? '個案自填' : '所內登錄'}</td></tr>`), '尚無測驗紀錄')}</div>`;
     el.querySelector('#fill').onclick = () => scaleFillDialog(null, () => App.go('assessments'));
+    el.querySelectorAll('[data-te]').forEach(b => {
+      const t = tasks.find(x => x.id === Number(b.dataset.te));
+      b.onclick = () => UI.modal({
+        title: '編輯待填任務',
+        body: `<div class="form-grid">
+          ${UI.select('scale', '量表', Object.keys(SCALE_NAMES).map(k => [k, SCALE_NAMES[k]]), { value: t.scale })}
+          ${UI.input('due_date', '期限', { type: 'date', value: t.due_date || '' })}</div>`,
+        onSubmit: async e => { await PUT(`/assessment-tasks/${t.id}`, UI.formData(e)); UI.toast('已儲存'); App.go('assessments'); }
+      });
+    });
     el.querySelectorAll('[data-del]').forEach(b => {
       b.onclick = async () => { await DEL(`/assessment-tasks/${b.dataset.del}`); App.go('assessments'); };
     });
@@ -164,7 +175,8 @@ App.page('risk', {
           <td>${UI.tag(TW.event_status[r.status], r.status === 'open' ? 'warn' : '')}</td>
           <td style="white-space:nowrap"><button class="btn tiny secondary" data-e="${r.id}">編輯</button>
             <button class="btn tiny secondary" data-form="${r.id}">通報表</button>
-            ${r.status === 'open' ? `<button class="btn tiny" data-close="${r.id}">結案</button>` : ''}</td></tr>`),
+            ${r.status === 'open' ? `<button class="btn tiny" data-close="${r.id}">結案</button>` : ''}
+            ${r.status === 'open' && !r.reported ? `<button class="btn tiny danger" data-rd="${r.id}">刪除</button>` : ''}</td></tr>`),
         '沒有符合條件的事件');
       el.querySelectorAll('[data-e]').forEach(b => {
         b.onclick = () => riskDialog(rows.find(r => r.id === Number(b.dataset.e)), draw);
@@ -172,6 +184,12 @@ App.page('risk', {
       // 通報表套印：把個案與事件欄位帶進表格，實際通報仍走主管機關管道
       el.querySelectorAll('[data-form]').forEach(b => {
         b.onclick = () => reportFormPrint(Number(b.dataset.form)).catch(e => UI.err(e));
+      });
+      el.querySelectorAll('[data-rd]').forEach(b => {
+        b.onclick = async () => {
+          if (!await UI.confirm('刪除此危機事件？已通報或已結案的事件不可刪除。')) return;
+          try { await DEL(`/risk-events/${b.dataset.rd}`); UI.toast('已刪除'); draw(); } catch (e) { UI.err(e); }
+        };
       });
       el.querySelectorAll('[data-close]').forEach(b => {
         b.onclick = () => UI.modal({
@@ -227,7 +245,27 @@ App.page('supervision', {
           <td>${UI.esc(TW.sup_type[r.type] || r.type)}</td><td>${r.hours}</td>
           <td>${UI.esc(r.client_code || '-')}</td>
           <td><button class="btn tiny secondary" data-v="${r.id}">內容</button>
+            <button class="btn tiny secondary" data-e="${r.id}">編輯</button>
             <button class="btn tiny danger" data-d="${r.id}">刪除</button></td></tr>`), '尚無督導紀錄')}</div>`;
+    el.querySelectorAll('[data-e]').forEach(b => {
+      b.onclick = async () => {
+        const r = rows.find(x => x.id === Number(b.dataset.e));
+        const clients = await App.clientOptions(true);
+        UI.modal({
+          title: '編輯督導紀錄', wide: true,
+          body: `<div class="form-grid">
+            ${UI.select('supervisor_id', '所內督導', [['', '外聘督導']].concat(App.counselorOptions()), { value: r.supervisor_id || '' })}
+            ${UI.input('supervisor_name', '外聘督導姓名', { value: r.supervisor_name })}
+            ${UI.input('date', '日期', { type: 'date', value: r.date })}
+            ${UI.input('hours', '時數', { type: 'number', step: '0.5', value: r.hours })}
+            ${UI.select('type', '型式', App.enumOptions('sup_type'), { value: r.type })}
+            ${UI.select('client_id', '討論個案（選填）', clients, { value: r.client_id || '' })}
+            ${UI.textarea('content', '討論內容', { value: r.content })}
+            ${UI.textarea('suggestion', '督導建議', { value: r.suggestion })}</div>`,
+          onSubmit: async e => { await PUT(`/supervisions/${r.id}`, UI.formData(e)); UI.toast('已儲存'); App.go('supervision'); }
+        });
+      };
+    });
     el.querySelector('#add').onclick = async () => {
       const clients = await App.clientOptions(true);
       UI.modal({
@@ -644,12 +682,33 @@ App.page('packages', {
   async render(el) {
     const rows = await GET('/packages');
     el.innerHTML = `<div class="toolbar"><div class="spacer"></div><button class="btn" id="add">新增方案</button></div>
-      <div class="card">${UI.table(['個案', '方案', '總次數', '已用', '剩餘', '金額', '起訖', '狀態'],
+      <div class="card">${UI.table(['個案', '方案', '總次數', '已用', '剩餘', '金額', '起訖', '狀態', ''],
         rows.map(p => `<tr><td><a href="#client/${p.client_id}">${UI.esc(p.client_name)}（${p.client_code}）</a></td>
           <td>${UI.esc(p.name)}</td><td>${p.sessions_total}</td><td>${p.sessions_used}</td>
           <td><strong>${p.remaining}</strong></td><td>${UI.fmtMoney(p.amount)}</td>
           <td>${p.start_date} ~ ${p.expire_date || '不限'}</td>
-          <td>${UI.tag(TW.pkg_status[p.status] || p.status, p.status === 'active' ? 'ok' : '')}</td></tr>`), '尚無方案')}</div>`;
+          <td>${UI.tag(TW.pkg_status[p.status] || p.status, p.status === 'active' ? 'ok' : '')}</td>
+          <td style="white-space:nowrap"><button class="btn tiny secondary" data-pe="${p.id}">編輯</button>
+            ${p.sessions_used === 0 ? `<button class="btn tiny danger" data-pd="${p.id}">刪除</button>` : ''}</td></tr>`), '尚無方案')}</div>`;
+    el.querySelectorAll('[data-pe]').forEach(b => {
+      const p = rows.find(x => x.id === Number(b.dataset.pe));
+      b.onclick = () => UI.modal({
+        title: '編輯方案',
+        body: `<div class="form-grid">
+          ${UI.input('name', '方案名稱', { value: p.name })}
+          ${UI.input('sessions_total', '總次數', { type: 'number', value: p.sessions_total })}
+          ${UI.input('expire_date', '到期日', { type: 'date', value: p.expire_date })}
+          ${UI.select('status', '狀態', App.enumOptions('pkg_status'), { value: p.status })}
+          ${UI.input('note', '備註', { value: p.note || '', full: true })}</div>`,
+        onSubmit: async e => { await PUT(`/packages/${p.id}`, UI.formData(e)); UI.toast('已儲存'); App.go('packages'); }
+      });
+    });
+    el.querySelectorAll('[data-pd]').forEach(b => {
+      b.onclick = async () => {
+        if (!await UI.confirm('刪除此方案？已收款者需先辦理退費。')) return;
+        try { await DEL(`/packages/${b.dataset.pd}`); UI.toast('已刪除'); App.go('packages'); } catch (e) { UI.err(e); }
+      };
+    });
     el.querySelector('#add').onclick = async () => {
       const clients = await App.clientOptions(true);
       UI.modal({
@@ -689,9 +748,17 @@ App.page('messages', {
           title: '訊息', wide: true, hideFooter: true,
           body: `<div class="chat-list" id="cl">${msgs.map(x => `
               <div class="chat-msg ${x.sender === 'staff' ? 'me' : 'them'}">${UI.nl2br(x.content)}</div>
-              <div class="chat-meta ${x.sender === 'staff' ? 'me' : 'them'}">${UI.esc(x.staff_name || '個案')}　${UI.esc(x.created_at)}</div>`).join('')}</div>
+              <div class="chat-meta ${x.sender === 'staff' ? 'me' : 'them'}">${UI.esc(x.staff_name || '個案')}　${UI.esc(x.created_at)}
+                ${x.sender === 'staff' && !x.read_at ? `<button class="btn tiny danger" data-md="${x.id}">收回</button>` : ''}</div>`).join('')}</div>
             <div class="chat-bar"><textarea id="msg" placeholder="輸入訊息"></textarea>
               <button class="btn" id="send" type="button">送出</button></div>`
+        });
+        // 只有所方發出且個案尚未讀取的訊息可以收回
+        m.body.querySelectorAll('[data-md]').forEach(x => {
+          x.onclick = async () => {
+            if (!await UI.confirm('收回此訊息？')) return;
+            try { await DEL(`/messages/${x.dataset.md}`); m.close(); App.go('messages'); } catch (e) { UI.err(e); }
+          };
         });
         m.body.querySelector('#send').onclick = async () => {
           const content = m.body.querySelector('#msg').value.trim();
@@ -715,7 +782,21 @@ App.page('announcements', {
         <td>${a.publish_date}</td><td>${a.pinned ? '📌 ' : ''}${UI.esc(a.title)}</td>
         <td>${({ all: '全部', staff: '所內', client: '個案' })[a.audience]}</td>
         <td>${UI.esc(a.author || '')}</td>
-        <td><button class="btn tiny danger" data-d="${a.id}">刪除</button></td></tr>`), '尚無公告')}</div>`;
+        <td><button class="btn tiny secondary" data-e="${a.id}">編輯</button>
+          <button class="btn tiny danger" data-d="${a.id}">刪除</button></td></tr>`), '尚無公告')}</div>`;
+    el.querySelectorAll('[data-e]').forEach(b => {
+      const a = rows.find(x => x.id === Number(b.dataset.e));
+      b.onclick = () => UI.modal({
+        title: '編輯公告',
+        body: `<div class="form-grid">
+          ${UI.input('title', '標題', { value: a.title, full: true })}
+          ${UI.select('audience', '對象', [['all', '全部'], ['staff', '所內人員'], ['client', '個案']], { value: a.audience })}
+          ${UI.input('publish_date', '發布日', { type: 'date', value: a.publish_date })}
+          ${UI.checkbox('pinned', '置頂', a.pinned)}
+          ${UI.textarea('content', '內容', { value: a.content })}</div>`,
+        onSubmit: async e => { await PUT(`/announcements/${a.id}`, UI.formData(e)); UI.toast('已儲存'); App.go('announcements'); }
+      });
+    });
     el.querySelector('#add').onclick = () => UI.modal({
       title: '新增公告',
       body: `<div class="form-grid">
@@ -895,7 +976,18 @@ App.page('users', {
         <td>${UI.esc(u.supervisor_name || '')}</td>
         <td>${u.role === 'admin' ? '全部' : u.permissions.length}</td>
         <td>${u.active ? UI.tag('啟用', 'ok') : UI.tag('停用')}</td>
-        <td><button class="btn tiny secondary" data-u="${u.id}">編輯</button></td></tr>`))}</div>`;
+        <td><button class="btn tiny secondary" data-u="${u.id}">編輯</button>
+          ${u.id === App.me.id ? '' : `<button class="btn tiny danger" data-ud="${u.id}">停用</button>`}</td></tr>`))}</div>`;
+    el.querySelectorAll('[data-ud]').forEach(b => {
+      b.onclick = async () => {
+        if (!await UI.confirm('停用此帳號？有服務紀錄的帳號會保留資料僅停用，未使用過的帳號將直接刪除。')) return;
+        try {
+          const r = await DEL(`/users/${b.dataset.ud}`);
+          UI.toast(r.disabled ? '已停用' : '已刪除');
+          App.go('users');
+        } catch (e) { UI.err(e); }
+      };
+    });
     el.querySelector('#add').onclick = () => UI.modal({ title: '新增帳號', wide: true, body: form(null), onSubmit: submit(null) });
     el.querySelectorAll('[data-u]').forEach(b => {
       const u = users.find(x => x.id === Number(b.dataset.u));
@@ -989,10 +1081,33 @@ App.page('settings', {
 
     const rooms = await GET('/rooms');
     const rb = el.querySelector('#rooms');
-    rb.innerHTML = UI.table(['名稱', '容納人數', '備註', '狀態'], rooms.map(r => `<tr>
+    rb.innerHTML = UI.table(['名稱', '容納人數', '備註', '狀態', ''], rooms.map(r => `<tr>
         <td>${UI.esc(r.name)}</td><td>${r.capacity}</td><td>${UI.esc(r.note)}</td>
-        <td>${r.active ? UI.tag('啟用', 'ok') : UI.tag('停用')}</td></tr>`)) +
+        <td>${r.active ? UI.tag('啟用', 'ok') : UI.tag('停用')}</td>
+        <td><button class="btn tiny secondary" data-er="${r.id}">編輯</button>
+          <button class="btn tiny danger" data-dr="${r.id}">刪除</button></td></tr>`)) +
       '<button class="btn small" id="ar" style="margin-top:10px">新增諮商室</button>';
+    rb.querySelectorAll('[data-er]').forEach(b => {
+      const r = rooms.find(x => x.id === Number(b.dataset.er));
+      b.onclick = () => UI.modal({
+        title: '編輯諮商室',
+        body: `<div class="form-grid">${UI.input('name', '名稱', { value: r.name })}
+          ${UI.input('capacity', '容納人數', { type: 'number', value: r.capacity })}
+          ${UI.input('note', '備註', { value: r.note, full: true })}
+          ${UI.checkbox('active', '啟用中', r.active)}</div>`,
+        onSubmit: async e => { await PUT(`/rooms/${r.id}`, UI.formData(e)); UI.toast('已儲存'); App.go('settings'); }
+      });
+    });
+    rb.querySelectorAll('[data-dr]').forEach(b => {
+      b.onclick = async () => {
+        if (!await UI.confirm('刪除此諮商室？已排過預約者將改為停用。')) return;
+        try {
+          const r = await DEL(`/rooms/${b.dataset.dr}`);
+          UI.toast(r.disabled ? '已有使用紀錄，改為停用' : '已刪除');
+          App.go('settings');
+        } catch (e) { UI.err(e); }
+      };
+    });
     rb.querySelector('#ar').onclick = () => UI.modal({
       title: '新增諮商室',
       body: `<div class="form-grid">${UI.input('name', '名稱')}${UI.input('capacity', '容納人數', { type: 'number', value: 1 })}${UI.input('note', '備註', { full: true })}</div>`,
@@ -1004,8 +1119,28 @@ App.page('settings', {
     cb.innerHTML = UI.table(['同意書', '版本', '必要', '可不同意', '限未成年', ''], templates.map(t => `<tr>
       <td>${UI.esc(t.title)}</td><td>v${t.version}</td><td>${t.required ? '是' : '否'}</td>
       <td>${t.allow_decline ? '是' : '否'}</td><td>${t.minor_only ? '是' : '否'}</td>
-      <td><button class="btn tiny secondary" data-t="${t.id}">編輯</button></td></tr>`)) +
+      <td><button class="btn tiny secondary" data-t="${t.id}">編輯</button>
+        <button class="btn tiny danger" data-td="${t.id}">刪除</button></td></tr>`)) +
+      '<button class="btn small" id="at" style="margin-top:10px">新增同意書範本</button>' +
       '<div style="font-size:12.5px;color:var(--muted);margin-top:8px">修改內容會使版本遞增，已簽署者需重新簽署；舊版簽署紀錄保留全文快照。</div>';
+    cb.querySelector('#at').onclick = () => UI.modal({
+      title: '新增同意書範本', wide: true,
+      body: `<div class="form-grid">
+        ${UI.input('key', '識別碼', { placeholder: '小寫英數與底線，例：teletherapy' })}
+        ${UI.input('title', '標題')}
+        ${UI.textarea('body', '內容', { rows: 14 })}
+        ${UI.checkbox('required', '必要同意書', true)}
+        ${UI.checkbox('allow_decline', '允許選擇不同意', false)}
+        ${UI.checkbox('minor_only', '僅未成年個案需簽', false)}</div>`,
+      onSubmit: async e => { await POST('/consent-templates', UI.formData(e)); UI.toast('已新增'); App.go('settings'); }
+    });
+    cb.querySelectorAll('[data-td]').forEach(b => {
+      b.onclick = async () => {
+        if (!await UI.confirm('刪除此同意書範本？已有簽署紀錄者不可刪除。')) return;
+        try { await DEL(`/consent-templates/${b.dataset.td}`); UI.toast('已刪除'); App.go('settings'); }
+        catch (e) { UI.err(e); }
+      };
+    });
     cb.querySelectorAll('[data-t]').forEach(b => {
       const t = templates.find(x => x.id === Number(b.dataset.t));
       b.onclick = () => UI.modal({

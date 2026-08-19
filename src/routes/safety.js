@@ -134,4 +134,24 @@ router.get('/safety-plans/overview', requireStaff('risk'), (req, res) => {
   });
 });
 
+// 刪除安全計畫：只允許刪掉打錯的最新版本；刪除後把前一版本復原為現行版本，
+// 避免個案變成「沒有現行安全計畫」的狀態。
+router.delete('/safety-plans/:id', requireStaff('risk'), (req, res) => {
+  const p = db.prepare('SELECT * FROM safety_plans WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '找不到此安全計畫' });
+  const c = db.prepare('SELECT * FROM clients WHERE id = ?').get(p.client_id);
+  if (!canViewClientNotes(req.user, c)) return res.status(403).json({ error: '無權限刪除此安全計畫' });
+  if (req.user.role === 'staff') return res.status(403).json({ error: '僅心理師或管理者可刪除安全計畫' });
+  const newer = db.prepare('SELECT COUNT(*) n FROM safety_plans WHERE client_id = ? AND version > ?')
+    .get(p.client_id, p.version).n;
+  if (newer) return res.status(400).json({ error: '僅能刪除最新版本，舊版本須保留供查核' });
+  db.transaction(() => {
+    db.prepare('DELETE FROM safety_plans WHERE id = ?').run(p.id);
+    const prev = db.prepare('SELECT * FROM safety_plans WHERE client_id = ? ORDER BY version DESC LIMIT 1').get(p.client_id);
+    if (prev) db.prepare("UPDATE safety_plans SET status = 'active' WHERE id = ?").run(prev.id);
+  })();
+  audit('staff', req.user.id, req.user.name, '刪除安全計畫', c.code, { version: p.version });
+  res.json({ ok: true });
+});
+
 module.exports = router;

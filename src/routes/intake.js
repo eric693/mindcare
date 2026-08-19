@@ -317,4 +317,43 @@ router.post('/intakes/:id/close', requireStaff('intake'), (req, res) => {
   res.json({ ok: true });
 });
 
+// 刪除初談登記：已建檔（轉為個案）者不可刪，其餘（重複登記、惡作劇來電）可刪，
+// 一併移除掛在其下的問卷連結。
+router.delete('/intakes/:id', requireStaff('intake'), (req, res) => {
+  const i = db.prepare('SELECT * FROM intakes WHERE id = ?').get(req.params.id);
+  if (!i) return res.status(404).json({ error: '找不到此登記' });
+  if (i.client_id) return res.status(400).json({ error: '已建檔為個案，不可刪除；如需結束請改用「關閉」' });
+  db.transaction(() => {
+    db.prepare('DELETE FROM intake_forms WHERE intake_id = ?').run(i.id);
+    db.prepare('DELETE FROM intakes WHERE id = ?').run(i.id);
+  })();
+  audit('staff', req.user.id, req.user.name, '刪除初談登記', i.name || String(i.id));
+  res.json({ ok: true });
+});
+
+// 修改問卷連結：未填寫前可更正對象姓名電話、延長有效期限
+router.put('/intake-forms/:id', requireStaff('intake'), (req, res) => {
+  const f = db.prepare('SELECT * FROM intake_forms WHERE id = ?').get(req.params.id);
+  if (!f) return res.status(404).json({ error: '找不到此問卷' });
+  if (f.status !== 'sent') return res.status(400).json({ error: '已填寫的問卷不可修改' });
+  const b = req.body || {};
+  let expires = f.expires_at;
+  if (b.extend_days !== undefined || b.expires_at) {
+    expires = b.expires_at || addDays(today(), Number(b.extend_days) || Number(getSetting('intake_form_days', '14')) || 14);
+  }
+  db.prepare('UPDATE intake_forms SET name = ?, phone = ?, expires_at = ? WHERE id = ?')
+    .run(String(b.name ?? f.name), String(b.phone ?? f.phone), expires, f.id);
+  res.json({ ok: true, expires_at: expires });
+});
+
+// 作廢問卷連結：已填寫且已轉入初談登記者不可刪（資料已被引用）
+router.delete('/intake-forms/:id', requireStaff('intake'), (req, res) => {
+  const f = db.prepare('SELECT * FROM intake_forms WHERE id = ?').get(req.params.id);
+  if (!f) return res.status(404).json({ error: '找不到此問卷' });
+  if (f.intake_id) return res.status(400).json({ error: '此問卷已轉入初談登記，不可刪除' });
+  db.prepare('DELETE FROM intake_forms WHERE id = ?').run(f.id);
+  audit('staff', req.user.id, req.user.name, '作廢初談問卷連結', f.name || String(f.id));
+  res.json({ ok: true });
+});
+
 module.exports = router;

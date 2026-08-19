@@ -61,12 +61,19 @@ App.page('intake', {
             <button class="btn tiny secondary" data-e="${r.id}">編輯</button>
             ${r.status !== 'converted' ? `<button class="btn tiny" data-a="${r.id}">派案</button>
               <button class="btn tiny warn" data-cv="${r.id}">建檔</button>
-              <button class="btn tiny danger" data-cl="${r.id}">結束</button>` : `<a class="btn tiny secondary" href="#client/${r.client_id}">個案</a>`}
+              <button class="btn tiny danger" data-cl="${r.id}">結束</button>
+              <button class="btn tiny danger" data-del="${r.id}">刪除</button>` : `<a class="btn tiny secondary" href="#client/${r.client_id}">個案</a>`}
           </td></tr>`),
         '沒有待處理的來電登記');
 
       el.querySelectorAll('[data-e]').forEach(b => {
         b.onclick = () => intakeDialog(rows.find(r => r.id === Number(b.dataset.e)), draw);
+      });
+      el.querySelectorAll('[data-del]').forEach(b => {
+        b.onclick = async () => {
+          if (!await UI.confirm('刪除此來電登記？重複登記或誤登才需刪除，已建檔者不可刪。')) return;
+          try { await DEL(`/intakes/${b.dataset.del}`); UI.toast('已刪除'); draw(); } catch (e) { UI.err(e); }
+        };
       });
       el.querySelectorAll('[data-a]').forEach(b => {
         b.onclick = () => UI.modal({
@@ -301,6 +308,8 @@ App.page('intake-forms', {
               <button class="btn tiny secondary" data-sd="${r.id}">傳送</button>` : ''}
             ${r.status !== 'sent' ? `<button class="btn tiny secondary" data-vw="${r.id}">檢視</button>` : ''}
             ${r.status === 'done' && !r.intake_id ? `<button class="btn tiny" data-ti="${r.id}">轉來電登記</button>` : ''}
+            ${r.status === 'sent' ? `<button class="btn tiny secondary" data-fe="${r.id}">編輯</button>` : ''}
+            ${r.intake_id ? '' : `<button class="btn tiny danger" data-fd="${r.id}">作廢</button>`}
           </td></tr>`), '尚無問卷')}`;
 
       const showLink = token => UI.modal({
@@ -316,6 +325,23 @@ App.page('intake-forms', {
         }
       });
       el.querySelectorAll('[data-lk]').forEach(b => { b.onclick = () => showLink(b.dataset.lk); });
+      el.querySelectorAll('[data-fe]').forEach(b => {
+        const r = rows.find(x => x.id === Number(b.dataset.fe));
+        b.onclick = () => UI.modal({
+          title: '編輯問卷連結',
+          body: `<div class="form-grid">
+            ${UI.input('name', '對象姓名', { value: r.name || '' })}
+            ${UI.input('phone', '電話', { value: r.phone || '' })}
+            ${UI.input('expires_at', '有效期限', { type: 'date', value: r.expires_at || '' })}</div>`,
+          onSubmit: async e => { await PUT(`/intake-forms/${r.id}`, UI.formData(e)); UI.toast('已儲存'); draw(); }
+        });
+      });
+      el.querySelectorAll('[data-fd]').forEach(b => {
+        b.onclick = async () => {
+          if (!await UI.confirm('作廢此問卷連結？作廢後原連結即失效。')) return;
+          try { await DEL(`/intake-forms/${b.dataset.fd}`); UI.toast('已作廢'); draw(); } catch (e) { UI.err(e); }
+        };
+      });
       el.querySelectorAll('[data-sd]').forEach(b => {
         const r = rows.find(x => x.id === Number(b.dataset.sd));
         b.onclick = () => UI.modal({

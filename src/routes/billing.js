@@ -352,4 +352,20 @@ router.delete('/refunds/:id', requireStaff('billing'), (req, res) => {
   res.json({ ok: true });
 });
 
+// 刪除方案：已扣次的方案不可刪（已提供服務），請改用退費；
+// 未扣次者連同尚未收款的方案收費單一併刪除，已收款者需先退費。
+router.delete('/packages/:id', requireStaff('billing'), (req, res) => {
+  const p = db.prepare('SELECT * FROM packages WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '找不到此方案' });
+  if (p.sessions_used > 0) return res.status(400).json({ error: '此方案已扣次使用，請改用退費處理' });
+  const paid = db.prepare("SELECT COUNT(*) n FROM invoices WHERE package_id = ? AND status = 'paid'").get(p.id).n;
+  if (paid) return res.status(400).json({ error: '此方案的收費單已收款，請先辦理退費' });
+  db.transaction(() => {
+    db.prepare("DELETE FROM invoices WHERE package_id = ? AND status != 'paid'").run(p.id);
+    db.prepare('DELETE FROM packages WHERE id = ?').run(p.id);
+  })();
+  audit('staff', req.user.id, req.user.name, '刪除方案', String(p.client_id), { name: p.name });
+  res.json({ ok: true });
+});
+
 module.exports = router;

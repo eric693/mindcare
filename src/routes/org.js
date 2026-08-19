@@ -710,4 +710,55 @@ router.get('/audit-logs', requireAdmin, (req, res) => {
     ORDER BY id DESC LIMIT 300`).all(...args));
 });
 
+// 停用帳號：有工作紀錄的帳號不實刪（紀錄需保留可追溯的作者），改為停用；
+// 完全沒有任何紀錄的誤建帳號才允許真的刪除。
+router.delete('/users/:id', requireStaff('users'), (req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: '找不到此帳號' });
+  if (u.id === req.user.id) return res.status(400).json({ error: '不可停用自己的帳號' });
+  if (u.role === 'admin') {
+    const admins = db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin' AND active = 1").get().n;
+    if (admins <= 1) return res.status(400).json({ error: '系統需保留至少一位啟用中的管理者' });
+  }
+  const used = ['SELECT COUNT(*) n FROM appointments WHERE counselor_id = ?',
+    'SELECT COUNT(*) n FROM session_notes WHERE counselor_id = ?',
+    'SELECT COUNT(*) n FROM supervisions WHERE counselor_id = ? OR supervisor_id = ?',
+    'SELECT COUNT(*) n FROM clients WHERE counselor_id = ?']
+    .some(sql => db.prepare(sql).get(...(sql.includes('OR supervisor_id') ? [u.id, u.id] : [u.id])).n > 0);
+  if (used) {
+    if (!u.active) return res.status(400).json({ error: '此帳號已停用；因有服務紀錄需保留，不可刪除' });
+    db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(u.id);
+    audit('staff', req.user.id, req.user.name, '停用帳號', u.username);
+    return res.json({ ok: true, disabled: true });
+  }
+  db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
+  audit('staff', req.user.id, req.user.name, '刪除帳號', u.username);
+  res.json({ ok: true });
+});
+
+router.put('/announcements/:id', requireStaff('announcements'), (req, res) => {
+  const a = db.prepare('SELECT * FROM announcements WHERE id = ?').get(req.params.id);
+  if (!a) return res.status(404).json({ error: '找不到此公告' });
+  const { title = a.title, content = a.content, audience = a.audience, pinned, publish_date = a.publish_date } = req.body || {};
+  if (!String(title).trim()) return res.status(400).json({ error: '請填寫標題' });
+  db.prepare('UPDATE announcements SET title = ?, content = ?, audience = ?, pinned = ?, publish_date = ? WHERE id = ?')
+    .run(title, content, audience, pinned === undefined ? a.pinned : (pinned ? 1 : 0), publish_date, a.id);
+  audit('staff', req.user.id, req.user.name, '修改公告', title);
+  res.json({ ok: true });
+});
+
+// 收回誤發的訊息：只能刪所方發出、且個案尚未讀取的訊息
+router.delete('/messages/:id', requireStaff('messages'), (req, res) => {
+  const m = db.prepare('SELECT * FROM messages WHERE id = ?').get(req.params.id);
+  if (!m) return res.status(404).json({ error: '找不到此訊息' });
+  if (m.sender !== 'staff') return res.status(400).json({ error: '個案傳來的訊息不可刪除' });
+  if (m.read_at) return res.status(400).json({ error: '個案已讀取，不可收回' });
+  if (req.user.role !== 'admin' && m.user_id !== req.user.id) {
+    return res.status(403).json({ error: '僅發送者本人或管理者可收回' });
+  }
+  db.prepare('DELETE FROM messages WHERE id = ?').run(m.id);
+  audit('staff', req.user.id, req.user.name, '收回訊息', String(m.client_id), { message_id: m.id });
+  res.json({ ok: true });
+});
+
 module.exports = router;
