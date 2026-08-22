@@ -76,6 +76,62 @@ const Portal = {
     });
   },
 
+  // 每頁上方的操作步驟；tip| 開頭顯示為提醒。
+  steps: {
+    home: [
+      '最上方是您的下次晤談時間與地點；視訊晤談可直接按〔進入視訊晤談〕。',
+      '有「待簽署同意書」時，點該份同意書閱讀後簽名送出。',
+      '有「待填量表」時按〔前往填寫〕，於晤談前完成。',
+      '下方是諮商所公告，請留意休診或異動訊息。',
+      'tip|如遇緊急狀況，請直接撥打頁面上的緊急聯絡專線，不要在系統中等待回覆。',
+    ],
+    book: [
+      '先選擇日期與想要的心理師，畫面只會顯示還可預約的時段。',
+      '點選時段後確認類型與形式（實體或視訊），送出預約申請。',
+      '要改期或取消，在已預約的項目按取消，再重新選時段。',
+      'tip|超過免收費期限才取消，系統只會登記申請並由櫃檯與您聯繫，可能仍需計費。',
+    ],
+    scales: [
+      '在「待填量表」清單點選要填的量表。',
+      '依照最近一兩週的實際感受逐題作答，沒有標準答案。',
+      '全部填完後送出，分數會提供給您的心理師參考。',
+      '下方分數變化圖可看自己歷次的變化，虛線是判讀級距分界。',
+      'tip|量表分數只是參考，不等於診斷；起伏很正常，請於晤談時與心理師一起討論。',
+    ],
+    billing: [
+      '清單列出每次晤談的費用與付款狀態。',
+      '未付款項目請於下次到所時繳交，或依諮商所指定方式付款。',
+      '如有預付方案，可在此看到剩餘次數與到期日。',
+      'tip|金額或收據有疑問，請用「訊息」與櫃檯聯繫。',
+    ],
+    messages: [
+      '輸入內容後送出，即可與諮商所聯繫行政事項（改期、繳費、開立證明等）。',
+      '櫃檯回覆後會在下方顯示，導覽列也會出現未讀數字。',
+      'tip|這裡是行政聯繫管道，非即時回覆，也請勿在此討論晤談內容或緊急狀況。',
+    ],
+    me: [
+      '確認姓名、聯絡電話與緊急聯絡人是否正確，有異動請通知櫃檯更新。',
+      '在此可檢視已簽署的同意書內容。',
+      '建議定期修改密碼；忘記密碼請聯繫諮商所重設。',
+      'tip|本專區不會顯示晤談紀錄內容，以保護您的隱私。',
+    ],
+  },
+
+  stepsBox(tab) {
+    const list = Portal.steps[tab] || [];
+    if (!list.length) return '';
+    const tips = list.filter(s => s.startsWith('tip|')).map(s => s.slice(4));
+    const items = list.filter(s => !s.startsWith('tip|'));
+    let open = true;
+    try { open = localStorage.getItem('howto:portal:' + tab) !== 'off'; } catch { /* 隱私模式忽略 */ }
+    return `<details class="howto" id="howto-box" ${open ? 'open' : ''}>
+      <summary>操作步驟</summary>
+      <div class="howto-body">
+        <ol>${items.map(t => `<li>${UI.esc(t)}</li>`).join('')}</ol>
+        ${tips.length ? `<div class="howto-tip">${tips.map(UI.esc).join('<br>')}</div>` : ''}
+      </div></details>`;
+  },
+
   navItems: [
     { key: 'home', label: '首頁' },
     { key: 'book', label: '預約' },
@@ -110,8 +166,14 @@ const Portal = {
     document.querySelectorAll('[data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
     const el = document.getElementById('body');
     el.innerHTML = '<div class="empty">載入中...</div>';
-    try { await Portal.pages[tab](el); }
-    catch (e) { el.innerHTML = `<div class="empty">${UI.esc(e.message)}</div>`; }
+    try {
+      await Portal.pages[tab](el);
+      el.insertAdjacentHTML('afterbegin', Portal.stepsBox(tab));
+      const howto = document.getElementById('howto-box');
+      if (howto) howto.addEventListener('toggle', () => {
+        try { localStorage.setItem('howto:portal:' + tab, howto.open ? 'on' : 'off'); } catch { /* 隱私模式忽略 */ }
+      });
+    } catch (e) { el.innerHTML = `<div class="empty">${UI.esc(e.message)}</div>`; }
   },
 
   pages: {

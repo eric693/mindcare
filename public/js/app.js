@@ -39,6 +39,22 @@ const App = {
     return [['', '請選擇個案']].concat(list.map(c => [c.id, `${c.name}（${c.code}）`]));
   },
 
+  // 每頁上方的「操作步驟」：def.steps 為字串陣列，最後一項若以 tip| 開頭則顯示為提醒。
+  // 展開／收合狀態記在 localStorage，使用者收起後不會每次進頁面又跳出來。
+  stepsBox(key, steps) {
+    if (!steps || !steps.length) return '';
+    const tips = steps.filter(s => String(s).startsWith('tip|')).map(s => String(s).slice(4));
+    const items = steps.filter(s => !String(s).startsWith('tip|'));
+    let open = true;
+    try { open = localStorage.getItem('howto:' + key) !== 'off'; } catch { /* 隱私模式忽略 */ }
+    return `<details class="howto" id="howto-box" ${open ? 'open' : ''}>
+      <summary>操作步驟</summary>
+      <div class="howto-body">
+        <ol>${items.map(t => `<li>${UI.esc(t)}</li>`).join('')}</ol>
+        ${tips.length ? `<div class="howto-tip">${tips.map(UI.esc).join('<br>')}</div>` : ''}
+      </div></details>`;
+  },
+
   noticeBox(text) {
     if (!text) return '';
     const lines = String(text).split('\n').map(UI.esc);
@@ -145,7 +161,12 @@ const App = {
     const el = document.getElementById('page');
     el.innerHTML = `<div class="page-title">${UI.esc(def.title)}</div>
       <div class="page-sub">${UI.esc(def.sub || '')}</div>
+      ${App.stepsBox(k, def.steps)}
       <div id="page-body"><div class="empty">載入中...</div></div>`;
+    const howto = document.getElementById('howto-box');
+    if (howto) howto.addEventListener('toggle', () => {
+      try { localStorage.setItem('howto:' + k, howto.open ? 'on' : 'off'); } catch { /* 隱私模式忽略 */ }
+    });
     try { await def.render(document.getElementById('page-body'), arg); }
     catch (e) { document.getElementById('page-body').innerHTML = `<div class="empty">${UI.esc(e.message)}</div>`; }
   }
@@ -153,6 +174,14 @@ const App = {
 
 // ---- 總覽 ----
 App.page('dashboard', {
+  steps: [
+    '先看上方數字卡：紅色代表要今天處理（高風險、危機事件），黃色代表待辦（待補紀錄、未收款、未讀訊息）。',
+    '點任何一張數字卡會直接跳到對應頁面，例如「待補晤談紀錄」跳到待補紀錄與報告。',
+    '「今日晤談」表可確認今天的時段、諮商室與狀態；要報到或結案請到「今日看板」。',
+    '若出現「個案端取消申請」卡片，逐筆按〔前往處理〕決定取消或依比例計費，系統不會自動取消。',
+    '最後看「量表警示」「處遇計畫待檢視」「證照與契約到期」「上線安全檢查」四張提醒卡並逐項清掉。',
+    'tip|每天上班先看這頁一次即可掌握全所待辦；本頁只顯示您有權限的模組資料。',
+  ],
   title: '總覽',
   sub: '今日排程與待辦提醒',
   async render(el) {
@@ -253,6 +282,13 @@ App.page('dashboard', {
 // ---- 我的工作台（心理師個人視角）----
 // 總覽看的是全所，這頁看的是「我」：我的服務量、待補紀錄、督導時數、繼續教育與執照倒數。
 App.page('my', {
+  steps: [
+    '看上方數字卡掌握本月自己的服務量、未到次數與待補紀錄數。',
+    '「待補晤談紀錄」清單點〔撰寫紀錄〕即可補寫，逾期越久排越前面。',
+    '確認督導時數與繼續教育積分是否達標，不足請到「督導紀錄」「請假與繼續教育」補登。',
+    '檢查執照到期倒數；剩餘天數偏少時儘早備齊積分辦理更新。',
+    'tip|這頁只看「我」，全所數字請看「總覽」。',
+  ],
   title: '我的工作台',
   sub: '個人服務量、待辦與專業資格進度',
   visible: () => App.isCounselor(),
